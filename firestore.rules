@@ -1,0 +1,66 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // User Profile Rules
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(incoming());
+      allow update: if isOwner(userId) && isValidUser(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'workingHours'])
+      );
+
+      function isValidUser(data) {
+        return data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100 &&
+               data.email is string && data.email.size() <= 200;
+      }
+
+      // Events Rules
+      match /events/{eventId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidEvent(incoming());
+        allow update: if isOwner(userId) && isValidEvent(incoming()) && (
+          // Action: Reschedule
+          (incoming().diff(existing()).affectedKeys().hasOnly(['startTime', 'endTime', 'updatedAt'])) ||
+          // Action: Edit Content
+          (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'priority', 'category', 'status', 'updatedAt']))
+        );
+        allow delete: if isOwner(userId);
+
+        function isValidEvent(data) {
+          return data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+                 data.userId == request.auth.uid &&
+                 data.priority in ['low', 'medium', 'high'] &&
+                 data.startTime is timestamp &&
+                 data.endTime is timestamp;
+        }
+      }
+    }
+  }
+}
